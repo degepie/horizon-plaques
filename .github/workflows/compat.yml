@@ -31,12 +31,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Horizon launcher
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-x11-0 libxcb-xkb1 > /dev/null # its window links to them
           echo "launcher: $(ci/get-launcher.sh "$HOME/.horizon-bin")"
           echo "$HOME/.horizon-bin" >> "$GITHUB_PATH"
       - id: resolve
         name: Pinned, release and Nightly builds
         run: |
-          horizon-launcher versions --json 2>/dev/null > versions.json
+          horizon-launcher versions --json 2> versions.err > versions.json || { cat versions.err; exit 1; }
           matrix=$(python3 ci/resolve.py versions.json horizon-mod.toml)
           echo "$matrix"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
@@ -53,6 +54,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Horizon launcher
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-x11-0 libxcb-xkb1 > /dev/null # its window links to them
           echo "launcher: $(ci/get-launcher.sh "$HOME/.horizon-bin")"
           echo "$HOME/.horizon-bin" >> "$GITHUB_PATH"
       - name: Build the mod against ${{ matrix.tag }}

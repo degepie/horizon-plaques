@@ -39,7 +39,7 @@ the loot, minecart-spear and elytra-spear advancements that couldn't be granted.
 ## Compatibility
 
 Native mods change Horizon's own code, so a build of this mod works only with the exact Horizon build it pins
-(`[native] horizon` in `horizon-mod.toml`). Version 0.3.0 is made for the Nightly of 6 December 2026
+(`[native] horizon` in `horizon-mod.toml`). Version 0.3.1 is made for the Nightly of 6 December 2026
 (`11cd443`). Minecraft 26.3, client side.
 
 The badges above come from [a check](.github/workflows/compat.yml) that runs on every push and once a day. It builds

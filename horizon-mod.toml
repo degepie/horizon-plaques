@@ -1,6 +1,6 @@
 id = "hplaques"
 name = "Horizon Plaques"
-version = "0.3.0"
+version = "0.3.1"
 description = "Advancement plaques for Horizon: task, goal and challenge toasts shown as plaques, and advancement conditions BACAP needs."
 authors = ["degepie"]
 api = "0.2"

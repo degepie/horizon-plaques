@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """report.py RESULTS_DIR BADGES_DIR : the run's summary (Markdown, to stdout) and one shields.io endpoint badge per
-role (BADGES_DIR/<role>.json). RESULTS_DIR holds one folder per checked build with result.json (compat.sh) and
+role (BADGES_DIR/<role>.json). RESULTS_DIR holds, for each checked build (in a folder of its own, at any depth), result.json (compat.sh) and
 roles.txt (`pinned release nightly`, the roles that build stood for)."""
 import json, os, sys
 
@@ -9,8 +9,8 @@ os.makedirs(badges, exist_ok=True)
 LABEL = {'pinned': 'pinned Horizon', 'release': 'Horizon release', 'nightly': 'Horizon nightly'}
 ORDER = ['pinned', 'release', 'nightly']
 rows = []
-for d in sorted(os.listdir(results)):
-    path = os.path.join(results, d)
+# One folder per build, or the files right in RESULTS_DIR when download-artifact got a single artifact.
+for path in sorted(p for p, _, files in os.walk(results) if 'result.json' in files):
     try:
         r = json.load(open(os.path.join(path, 'result.json')))
         roles = open(os.path.join(path, 'roles.txt')).read().split()

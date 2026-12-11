@@ -1,0 +1,165 @@
+id = "hplaques"
+name = "Horizon Plaques"
+version = "0.3.0"
+description = "Advancement plaques for Horizon: task, goal and challenge toasts shown as plaques, and advancement conditions BACAP needs."
+authors = ["degepie"]
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+horizon = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+
+# Every frame, before the vanilla toast queue hands out slots: take the advancement toasts that become plaques,
+# then time, sound and draw the shown plaque (same layer as toasts, over screens).
+[[native.mixin]]
+id = "draw-toasts-head"
+target = "horizon_client::game::advancements::Game<'_>::draw_toasts"
+kind = "HEAD"
+helper = "src/mixins/draw.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "batch", ty = "&mut HudBatch", value = "&mut *batch" },
+  { name = "hidden", ty = "bool", value = "hidden" },
+]
+
+[[native.module]]
+id = "plaques"
+file = "crates/horizon-client/src/game/interface/advancements/mod.rs"
+name = "plaques"
+source = "src/modules/plaques.rs"
+
+# A parrot's variant among the entity's components (BACAP's "Birdkeeper" asks for each); the game reports the
+# other species' variants itself.
+[[native.mixin]]
+id = "mob-entity"
+target = "horizon_client::game::advancements::Game<'_>::mob_entity"
+kind = "RETURN"
+helper = "src/mixins/mob_entity.rs"
+bindings = [
+  { name = "m", ty = "&horizon_client::mobs::Mob", value = "m" },
+  { name = "value", ty = "EntityView", value = "$value" },
+]
+
+# The stack's custom data on the item view, so `minecraft:custom_data` predicates are checked instead of passing.
+[[native.mixin]]
+id = "item-view"
+target = "horizon_client::game::advancements::item_view"
+kind = "RETURN"
+helper = "src/mixins/item_view.rs"
+bindings = [
+  { name = "s", ty = "&ItemStack", value = "s" },
+  { name = "value", ty = "ItemView", value = "$value" },
+]
+
+# Item predicates over the whole stack (`item_ctx`): the game's `advancements::item` treats component conditions
+# it doesn't know (stored enchantments, custom name, dye, trim, bundle and container contents, fireworks…) as met.
+[[native.module]]
+id = "item-ctx"
+file = "crates/horizon-client/src/game/interface/advancements/mod.rs"
+name = "item_ctx"
+source = "src/modules/item_ctx.rs"
+
+# The triggers that test items run item_ctx's copies of their f1bb66f bodies: inventory_changed drops the
+# candidate criteria whose items or the player's equipment fail the full predicate (the candidate list is an
+# immutable local and its site can't take a BEFORE_CALL, so the body is replaced); the others add the full
+# predicate to the game's test.
+[[native.mixin]]
+id = "inventory-trigger"
+target = "horizon_client::game::advancements::Game<'_>::check_inventory_trigger"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/inventory_trigger.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" }]
+
+[[native.mixin]]
+id = "trigger-item"
+target = "horizon_client::game::advancements::Game<'_>::trigger_item"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/trigger_item.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "name", ty = "&str", value = "name" },
+  { name = "stack", ty = "&ItemStack", value = "stack" },
+]
+
+[[native.mixin]]
+id = "using-item"
+target = "horizon_client::game::advancements::Game<'_>::trigger_using_item"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/using_item.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "stack", ty = "&ItemStack", value = "stack" },
+]
+
+[[native.mixin]]
+id = "item-entity"
+target = "horizon_client::game::advancements::Game<'_>::trigger_item_entity"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/item_entity.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "name", ty = "&str", value = "name" },
+  { name = "stack", ty = "&ItemStack", value = "stack" },
+  { name = "target", ty = "&EntityView", value = "target" },
+]
+
+# `minecraft:movement` on the player (and a ridden minecart as its vehicle): the game fills it for mobs only.
+[[native.mixin]]
+id = "player-movement"
+target = "horizon_client::game::advancements::Game<'_>::player_entity_looking"
+kind = "RETURN"
+helper = "src/mixins/player_movement.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
+  { name = "value", ty = "EntityView", value = "$value" },
+]
+
+# placed_block / item_used_on_block with the criterion's `player` tested, not only `location`.
+[[native.mixin]]
+id = "trigger-block"
+target = "horizon_client::game::advancements::Game<'_>::award_criteria_hits"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/trigger_block.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "tree", ty = "&Tree", value = "tree" },
+  { name = "hits", ty = "&[(usize, usize)]", value = "&hits" },
+]
+
+# The world's loot_table tags beside the registries the game binds, so `loot_tables: "#ns:tag"` resolves.
+[[native.mixin]]
+id = "loot-table-tags"
+target = "horizon_client::game::world_entry::Game<'_>::stage_world_tables"
+kind = "HEAD"
+helper = "src/mixins/loot_table_tags.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "stack", ty = "&functions::PackStack", value = "stack" },
+  { name = "root", ty = "&std::path::Path", value = "root" },
+]
+
+[[native.module]]
+id = "loot-tags"
+file = "crates/horizon-client/src/game/interface/advancements/mod.rs"
+name = "loot_tags"
+source = "src/modules/loot_tags.rs"
+
+[[native.mixin]]
+id = "in-tag-loot"
+target = "horizon_client::game::advancements::<View<'_, '_> as adv::World>::in_tag"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/in_tag_loot.rs"
+bindings = [
+  { name = "registry", ty = "&str", value = "registry" },
+  { name = "tag", ty = "&str", value = "tag" },
+  { name = "id", ty = "&str", value = "id" },
+]

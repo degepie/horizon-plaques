@@ -1,0 +1,3 @@
+Sounds
+- assets/hplaques/sounds/ui/toast/goal_complete.ogg: "Ability Learn" by Joth, from "7 assorted sound effects (menu, level up)",
+  https://opengameart.org/content/7-assorted-sound-effects-menu-level-up, CC0 1.0 (re-encoded to Ogg, loudness-normalised).

@@ -28,7 +28,7 @@ jobs:
     outputs:
       matrix: ${{ steps.resolve.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Horizon launcher
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-x11-0 libxcb-xkb1 > /dev/null # its window links to them
@@ -51,12 +51,14 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Horizon launcher
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-x11-0 libxcb-xkb1 > /dev/null # its window links to them
           echo "launcher: $(ci/get-launcher.sh "$HOME/.horizon-bin")"
           echo "$HOME/.horizon-bin" >> "$GITHUB_PATH"
+      - name: What the launcher needs to build native mods on Linux
+        run: sudo apt-get install -y -qq build-essential pkg-config libasound2-dev libudev-dev > /dev/null
       - name: Build the mod against ${{ matrix.tag }}
         run: ci/compat.sh "${{ matrix.tag }}" "${{ matrix.commit }}" out
       - name: Keep the result
@@ -65,7 +67,7 @@ jobs:
           mkdir -p out
           echo "${{ matrix.roles }}" > out/roles.txt
           [ -f out/result.json ] || printf '{"tag": "%s", "commit": "", "minecraft": "", "ok": false, "patched": "", "error": "the check did not finish"}\n' "${{ matrix.tag }}" > out/result.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: result-${{ matrix.tag }}
@@ -79,8 +81,8 @@ jobs:
     permissions:
       contents: write # the `badges` branch
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: result-*
           path: results

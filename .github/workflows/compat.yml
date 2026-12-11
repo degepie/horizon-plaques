@@ -1,0 +1,104 @@
+# Builds the mod against Horizon the way the launcher builds it for a player: the build it pins, the newest
+# release and the newest Nightly (each re-pinned there, mixins applied, compiled against the prebuilt game).
+# The summary of each run lists the results; on main, the README's badges follow them (branch `badges`).
+name: Horizon compatibility
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 5 * * *" # daily: a new Horizon release or Nightly shows up without a push here
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compat-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  resolve:
+    name: Horizon builds to check
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.resolve.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Horizon launcher
+        run: |
+          echo "launcher: $(ci/get-launcher.sh "$HOME/.horizon-bin")"
+          echo "$HOME/.horizon-bin" >> "$GITHUB_PATH"
+      - id: resolve
+        name: Pinned, release and Nightly builds
+        run: |
+          horizon-launcher versions --json 2>/dev/null > versions.json
+          matrix=$(python3 ci/resolve.py versions.json horizon-mod.toml)
+          echo "$matrix"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.tag }} (${{ matrix.roles }})
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Horizon launcher
+        run: |
+          echo "launcher: $(ci/get-launcher.sh "$HOME/.horizon-bin")"
+          echo "$HOME/.horizon-bin" >> "$GITHUB_PATH"
+      - name: Build the mod against ${{ matrix.tag }}
+        run: ci/compat.sh "${{ matrix.tag }}" "${{ matrix.commit }}" out
+      - name: Keep the result
+        if: always()
+        run: |
+          mkdir -p out
+          echo "${{ matrix.roles }}" > out/roles.txt
+          [ -f out/result.json ] || printf '{"tag": "%s", "commit": "", "minecraft": "", "ok": false, "patched": "", "error": "the check did not finish"}\n' "${{ matrix.tag }}" > out/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.tag }}
+          path: out/
+
+  report:
+    name: Summary and badges
+    needs: [resolve, build]
+    if: always() && needs.resolve.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the `badges` branch
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+      - name: Summary
+        run: python3 ci/report.py results badges | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Badges
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth 1 origin badges; then
+            git worktree add ../badges FETCH_HEAD
+          else
+            git worktree add --detach ../badges
+            git -C ../badges checkout --orphan badges
+            git -C ../badges rm -rf --quiet .
+          fi
+          cp badges/*.json ../badges/
+          cd ../badges
+          git add -- *.json
+          if git diff --cached --quiet; then echo "badges unchanged"; exit 0; fi
+          git commit -m "Compatibility badges: run ${{ github.run_number }}"
+          git push origin HEAD:refs/heads/badges

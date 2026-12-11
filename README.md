@@ -1,5 +1,10 @@
 # Horizon Plaques
 
+[![Horizon compatibility](https://github.com/degepie/horizon-plaques/actions/workflows/compat.yml/badge.svg)](https://github.com/degepie/horizon-plaques/actions/workflows/compat.yml)
+![pinned Horizon](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fhorizon-plaques%2Fbadges%2Fpinned.json)
+![Horizon release](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fhorizon-plaques%2Fbadges%2Frelease.json)
+![Horizon nightly](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fdegepie%2Fhorizon-plaques%2Fbadges%2Fnightly.json)
+
 A native mod for [Horizon](https://github.com/horizon-rust/horizon), the Rust Minecraft client: advancement
 toasts (task, goal, challenge) are shown as plaques at the top of the screen, with a glow and a sound, in the
 style of the Fabric mod *Advancement Plaques*. It also fills in some advancement conditions Horizon doesn't
@@ -36,6 +41,14 @@ the loot, minecart-spear and elytra-spear advancements that couldn't be granted.
 Native mods change Horizon's own code, so a build of this mod works only with the exact Horizon build it pins
 (`[native] horizon` in `horizon-mod.toml`). Version 0.3.0 is made for the Nightly of 6 December 2026
 (`11cd443`). Minecraft 26.3, client side.
+
+The badges above come from [a check](.github/workflows/compat.yml) that runs on every push and once a day. It builds
+the mod the way the launcher does for a player (its mixins applied to Horizon's code, the mod compiled against the
+prebuilt game) for three Horizon builds: the one it pins, the newest release and the newest Nightly. For a newer
+build it re-pins a copy of the mod first, so "compatible" means this version only needs its pin moved, and
+"incompatible" names what broke. Each run's summary lists the builds, with the first errors. It checks that the
+mod builds; it doesn't play the game. To prepare a build for this the check downloads Minecraft's client jar
+and libraries from Mojang's public servers; nothing of them is kept or published.
 
 ## Install
 

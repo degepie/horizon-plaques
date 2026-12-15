@@ -1,5 +1,6 @@
 // Advancement plaques: a task, goal or challenge toast shown instead as a plaque at the top
-// (or bottom) centre of the screen, flashing in under a white glow, with its own sound.
+// (or bottom) centre of the screen, flashing in under a white glow (a burst of rays for a challenge), with its
+// own sound.
 //
 // Written for Horizon from the behaviour of the Fabric mod "Advancement Plaques" as observed
 // in the running game (timings, layout, config keys); none of that mod's code or assets.
@@ -8,8 +9,8 @@
 //   (written with the defaults when missing, re-read when it changes).
 // - Textures: `advancementplaques:gui/plaques` and `advancementplaques:gui/plaqueeffect` when a
 //   resource pack provides them (packs made for the Fabric mod), else this mod's own
-//   `hplaques:gui/...`. Sounds: a pack's `advancementplaques:ui.toast.*` events, else the game's toast sound with
-//   a clearer cue over it (vanilla level-up for tasks and goals).
+//   `hplaques:gui/...`. Sounds: a pack's `advancementplaques:ui.toast.*` events, else this mod's own (CC0) for
+//   tasks and goals and vanilla's challenge fanfare.
 //
 // It takes over toasts in `draw_toasts` before the vanilla queue gives them a slot, so a
 // plaque never shows as a toast too; anything it doesn't take stays a vanilla toast.
@@ -307,11 +308,13 @@ fn kind(frame: Frame) -> usize {
     }
 }
 
-/// The plaque's own alpha and the glow's at `t` seconds since it appeared.
+/// The plaque's own alpha and the glow's at `t` seconds since it appeared. The glow alone rises over the
+/// background; the plaque is there whole from the glow's peak (it hides the swap) and shows as the glow fades
+/// (observed: nothing of the plaque under the rising glow, all of it under the falling one).
 pub(crate) fn alphas(c: &Config, k: usize, t: f32) -> (f32, f32) {
     let (fin, fout, dur) = (c.fadein[k], c.fadeout[k], c.duration[k]);
     let plaque = if t < fin {
-        t / fin
+        0.0
     } else if t < dur {
         1.0
     } else {
@@ -483,8 +486,8 @@ fn run(game: &mut Game<'_>, state: &mut State, batch: &mut HudBatch, hidden: boo
 }
 
 /// Plays kind `k`'s sound: a resource pack's `advancementplaques:` event first (packs made for the Fabric mod),
-/// else vanilla's experience pickup for a task, this mod's goal sound (CC0, content/CREDITS.txt) for a goal, and
-/// vanilla's `ui.toast.challenge_complete` for a challenge. The events played, empty when muted.
+/// else this mod's task and goal sounds (CC0, CREDITS.txt), and vanilla's `ui.toast.challenge_complete` for a
+/// challenge. The events played, empty when muted.
 fn play_sound(game: &mut Game<'_>, k: usize, volume: f32) -> Vec<String> {
     if volume <= 0.0 {
         return Vec::new();
@@ -495,11 +498,9 @@ fn play_sound(game: &mut Game<'_>, k: usize, volume: f32) -> Vec<String> {
             let pack = format!("advancementplaques:{event}");
             if game.audio.engine.registry.contains(&pack) {
                 vec![(pack, 1.0, 1.0)]
-            } else if k == 0 {
-                // A task: vanilla's experience pickup "ding".
-                vec![("minecraft:entity.experience_orb.pickup".to_owned(), 1.0, 1.0)]
             } else {
-                // A goal: this mod's sound ("Ability Learn" by Joth, CC0; see content/CREDITS.txt).
+                // This mod's own sounds (see CREDITS.txt): a task one made with GPT-6 (vanilla's experience
+                // pickup sounded like any orb picked up), a goal "Ability Learn" by Joth (CC0).
                 vec![(format!("hplaques:{event}"), 1.0, 1.0)]
             }
         }
@@ -615,8 +616,9 @@ mod plaque_tests {
     fn timing_follows_the_measured_curve() {
         let c = Config::default();
         assert_eq!(alphas(&c, 0, 0.0), (0.0, 0.0));
-        assert_eq!(alphas(&c, 0, 0.25), (0.5, 0.5));
-        assert_eq!(alphas(&c, 0, 0.5), (1.0, 1.0));
+        assert_eq!(alphas(&c, 0, 0.25), (0.0, 0.5), "only the glow rises");
+        assert_eq!(alphas(&c, 0, 0.5), (1.0, 1.0), "the plaque is whole at the glow's peak");
+        assert_eq!(alphas(&c, 2, 1.0), (0.0, 0.8), "a challenge's glow rises over 1.25 s");
         assert_eq!(alphas(&c, 0, 1.25), (1.0, 0.5));
         assert_eq!(alphas(&c, 0, 3.0), (1.0, 0.0));
         assert_eq!(alphas(&c, 0, 7.5), (0.5, 0.0));

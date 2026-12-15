@@ -1,3 +1,4 @@
 {
+  "ui.toast.task_complete": { "sounds": [ { "name": "hplaques:ui/toast/task_complete", "volume": 0.6 } ] },
   "ui.toast.goal_complete": { "sounds": [ { "name": "hplaques:ui/toast/goal_complete", "volume": 0.6 } ] }
 }

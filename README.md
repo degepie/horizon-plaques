@@ -17,7 +17,8 @@ This is an unofficial mod. It isn't affiliated with Horizon, with the Fabric mod
 ## What it does
 
 **Plaques.** Task, goal and challenge advancements get a plaque with the advancement's icon and title,
-fading in and out at the top of the screen. Recipe and other toasts stay as they are.
+flashing in under a white glow (a burst of rays for a challenge) at the top of the screen and fading out, each
+kind with its own sound. Recipe and other toasts stay as they are.
 
 - Settings are read from `config/advancementplaques.toml`, the same file and keys as the Fabric mod.
 - Resource packs made for the Fabric mod work: textures `advancementplaques:gui/plaques` and
@@ -41,7 +42,7 @@ the loot, minecart-spear and elytra-spear advancements that couldn't be granted.
 ## Compatibility
 
 Native mods change Horizon's own code, so a build of this mod works only with the exact Horizon build it pins
-(`[native] horizon` in `horizon-mod.toml`). Version 0.3.2 is made for the Nightly of 13 December 2026
+(`[native] horizon` in `horizon-mod.toml`). Version 0.4.0 is made for the Nightly of 13 December 2026
 (`7ec3f5b`). Minecraft 26.3, client side.
 
 The badges above come from [a check](.github/workflows/compat.yml) that runs on every push and once a day. It builds
@@ -101,4 +102,5 @@ pinned build; `horizon-launcher native-build <folder> --instance <instance>` com
 
 [LGPL-3.0-or-later](LICENSE) (with the [GPL-3.0](COPYING) it builds on), the same as Horizon: parts of `src/`
 follow Horizon's own code. The plaque textures are original work.
-The sound is "Ability Learn" by Joth, CC0 (see [CREDITS.txt](CREDITS.txt)).
+The task sound was made for this mod with GPT-6; the goal sound is "Ability Learn" by Joth, CC0 (see
+[CREDITS.txt](CREDITS.txt)).

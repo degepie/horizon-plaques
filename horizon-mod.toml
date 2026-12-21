@@ -1,6 +1,6 @@
 id = "hplaques"
 name = "Horizon Plaques"
-version = "0.4.0"
+version = "0.4.1"
 description = "Advancement plaques for Horizon: task, goal and challenge toasts shown as plaques, and advancement conditions BACAP needs."
 authors = ["degepie"]
 api = "0.2"
@@ -9,8 +9,8 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
-mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+horizon = "c666da0ce8ba97d5542e9d321d40f9df10455e29"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 # Every frame, before the vanilla toast queue hands out slots: take the advancement toasts that become plaques,
 # then time, sound and draw the shown plaque (same layer as toasts, over screens).
@@ -31,41 +31,19 @@ file = "crates/horizon-client/src/game/interface/advancements/mod.rs"
 name = "plaques"
 source = "src/modules/plaques.rs"
 
-# A parrot's variant among the entity's components (BACAP's "Birdkeeper" asks for each); the game reports the
-# other species' variants itself.
-[[native.mixin]]
-id = "mob-entity"
-target = "horizon_client::game::advancements::Game<'_>::mob_entity"
-kind = "RETURN"
-helper = "src/mixins/mob_entity.rs"
-bindings = [
-  { name = "m", ty = "&horizon_client::mobs::Mob", value = "m" },
-  { name = "value", ty = "EntityView", value = "$value" },
-]
-
-# The stack's custom data on the item view, so `minecraft:custom_data` predicates are checked instead of passing.
-[[native.mixin]]
-id = "item-view"
-target = "horizon_client::game::advancements::item_view"
-kind = "RETURN"
-helper = "src/mixins/item_view.rs"
-bindings = [
-  { name = "s", ty = "&ItemStack", value = "s" },
-  { name = "value", ty = "ItemView", value = "$value" },
-]
-
-# Item predicates over the whole stack (`item_ctx`): the game's `advancements::item` treats component conditions
-# it doesn't know (stored enchantments, custom name, dye, trim, bundle and container contents, fireworks…) as met.
+# Item predicates over the whole stack (`item_ctx`): the game's `advancements::item` treats the partial predicates it
+# doesn't know (potion, trim, bundle and container contents, fireworks…) as met, and fails an exact component the
+# stack has from its item's defaults only.
 [[native.module]]
 id = "item-ctx"
 file = "crates/horizon-client/src/game/interface/advancements/mod.rs"
 name = "item_ctx"
 source = "src/modules/item_ctx.rs"
 
-# The triggers that test items run item_ctx's copies of their f1bb66f bodies: inventory_changed drops the
+# The triggers that test items run item_ctx's copies of their c666da0 bodies: inventory_changed drops the
 # candidate criteria whose items or the player's equipment fail the full predicate (the candidate list is an
-# immutable local and its site can't take a BEFORE_CALL, so the body is replaced); the others add the full
-# predicate to the game's test.
+# immutable local and its site can't take a BEFORE_CALL, so the body is replaced); the others test the
+# full predicate in place of the game's.
 [[native.mixin]]
 id = "inventory-trigger"
 target = "horizon_client::game::advancements::Game<'_>::check_inventory_trigger"
@@ -110,12 +88,12 @@ bindings = [
   { name = "target", ty = "&EntityView", value = "target" },
 ]
 
-# `minecraft:movement` on the player (and a ridden minecart as its vehicle): the game fills it for mobs only.
+# A ridden minecart as the player's `vehicle`: the game's view has mobs and boats only.
 [[native.mixin]]
-id = "player-movement"
+id = "minecart-vehicle"
 target = "horizon_client::game::advancements::Game<'_>::player_entity_looking"
 kind = "RETURN"
-helper = "src/mixins/player_movement.rs"
+helper = "src/mixins/minecart_vehicle.rs"
 bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
   { name = "value", ty = "EntityView", value = "$value" },

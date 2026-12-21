@@ -1,11 +1,9 @@
-// `ItemPredicate` over the whole stack. The game's `advancements::item` checks only id, count, damage,
-// enchantments, a potion and custom data, and treats any other component condition (stored enchantments, a custom
-// name, a dye, a trim, bundle or container contents, fireworks, stew effects, an instrument, a base colour) as
-// met, so such criteria were granted for any stack. `advancements::item` lives in horizon-client-lib, which a
-// mod can't patch; so the triggers that test items are narrowed here instead: `inventory_changed` drops the
-// candidate criteria whose items (or the player's equipment) fail the full predicate before the game tests the
-// rest, and `consume_item`, `using_item` and `player_interacted_with_entity` test the full predicate beside the
-// game's own. The full predicate is stricter than the game's, so the game's test then decides exactly.
+// `ItemPredicate` over the whole stack. The game's `advancements::item` checks id, count, damage, enchantments,
+// stored enchantments and custom data (a JSON 1 as an int, where vanilla reads a byte); it treats the other partial predicates (a potion, a trim, bundle or container
+// contents, fireworks) as met, so such criteria were granted for any stack, and it compares exact components with the
+// stack's patch alone, so one the item has by default (the plain goat horn's instrument) never matches.
+// `advancements::item` lives in horizon-client-lib, which a mod can't patch; so the triggers that test items use the
+// full predicate here instead: `inventory_changed`, `consume_item`, `using_item` and `player_interacted_with_entity`.
 use super::*;
 use horizon_core::nbt::{Compound, JavaString, Tag};
 use std::collections::BTreeMap;
@@ -87,17 +85,40 @@ fn equipment_wanted<'a>(player: &'a Value, out: &mut Vec<(&'a str, &'a Value)>) 
     }
 }
 
-// The triggers that test items, as at f1bb66f (`game/interface/advancements/mod.rs`), with the full predicate.
+// The triggers that test items, as at c666da0 (`game/interface/advancements/mod.rs`), with the full predicate.
 // Each replaces its function from a cancelling HEAD; reread them when the pinned build moves.
 
 /// `check_inventory_trigger`, with `narrow_inventory` before the criteria are tested.
 pub fn check_inventory(game: &mut Game<'_>) {
     use std::hash::{Hash, Hasher};
     let mut h = horizon_core::fast_hash::FxHasher::default();
-    for s in game.inventory.iter().chain(game.armor.iter()).chain(std::iter::once(&game.offhand)) {
-        // The whole stack, components too (the game hashed id and count only, so a renamed or dyed stack
-        // didn't count as a change; vanilla's `InventoryChangeTrigger` fires on every slot change).
-        s.hash(&mut h);
+    let memo = &mut game.adv.component_hashes;
+    for (i, s) in game.inventory.iter().chain(game.armor.iter()).chain(std::iter::once(&game.offhand)).enumerate() {
+        // A change of any component counts (vanilla's `InventoryChangeTrigger` fires on every slot change); an
+        // allocation already hashed for this slot costs a pointer comparison (`component_hashes`).
+        s.as_ref()
+            .map(|s| {
+                let components = s.extra.as_ref().map(|data| {
+                    const WAYS: usize = 4;
+                    if memo.len() < (i + 1) * WAYS {
+                        memo.resize_with((i + 1) * WAYS, Default::default);
+                    }
+                    let ways = &mut memo[i * WAYS..(i + 1) * WAYS];
+                    let at = ways
+                        .iter()
+                        .position(|(seen, _)| std::ptr::eq(seen.as_ptr(), Arc::as_ptr(data)))
+                        .unwrap_or_else(|| {
+                            let mut c = horizon_core::fast_hash::FxHasher::default();
+                            data.hash(&mut c);
+                            ways[WAYS - 1] = (Arc::downgrade(data), c.finish());
+                            WAYS - 1
+                        });
+                    ways[..=at].rotate_right(1);
+                    ways[0].1
+                });
+                (&s.item, s.count, s.damage, components)
+            })
+            .hash(&mut h);
     }
     let key = h.finish();
     if game.adv.last_inventory == Some(key) {
@@ -112,14 +133,6 @@ pub fn check_inventory(game: &mut Game<'_>) {
         let player = game.native_acting_id();
         game.native_player_inventory_changed(player, &stacks);
     }
-    let stacks: Vec<ItemView> = game
-        .inventory
-        .iter()
-        .chain(game.armor.iter())
-        .chain(std::iter::once(&game.offhand))
-        .flatten()
-        .map(item_view)
-        .collect();
     let all: Vec<&Option<ItemStack>> =
         game.inventory.iter().chain(game.armor.iter()).chain(std::iter::once(&game.offhand)).collect();
     let occupied = all.iter().filter(|s| s.is_some()).count() as f64;
@@ -129,13 +142,14 @@ pub fn check_inventory(game: &mut Game<'_>) {
         .filter_map(|s| s.as_ref())
         .filter(|s| game.res.items().get(&s.item).is_some_and(|i| s.count >= i.max_stack))
         .count() as f64;
+    let held: Vec<String> = all.iter().filter_map(|s| s.as_ref()).map(|s| s.item.to_string()).collect();
     if game.remote.is_some() || game.no_player_here() {
         return;
     }
     game.load_advancements();
     let tree = game.adv.tree.clone();
     let index = game.inventory_index();
-    let mut list = index.candidates(stacks.iter().map(|s| s.id.as_str()));
+    let mut list = index.candidates(held.iter().map(|s| s.as_str()));
     narrow_inventory(game, &tree, &mut list);
     if list.is_empty() {
         return;
@@ -154,27 +168,22 @@ pub fn check_inventory(game: &mut Game<'_>) {
         if !(range("occupied", occupied) && range("full", full) && range("empty", empty)) {
             return false;
         }
-        let mut wanted: Vec<&Value> = c["items"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
-        for s in &stacks {
-            wanted.retain(|p| !adv::item(p, s, w));
-        }
-        wanted.is_empty()
-            && adv::conditions(
-                &c["player"],
-                &adv::Entities { this: Some(&me), origin: me.position, tool: None, block_pos: None },
-                w,
-            )
+        // `items` held already (`narrow_inventory`).
+        adv::conditions(
+            &c["player"],
+            &adv::Entities { this: Some(&me), origin: me.position, tool: None, block_pos: None },
+            w,
+        )
     });
 }
 
 /// `trigger_item` (`consume_item` and the other player-and-item triggers).
 pub fn trigger_item(game: &mut Game<'_>, name: &str, s: &ItemStack) {
     let me = game.player_entity_for(name);
-    let it = item_view(s);
     let st = s.clone();
     game.trigger(name, move |c, w| {
         let pctx = adv::Entities { this: Some(&me), origin: me.position, tool: None, block_pos: None };
-        adv::conditions(&c["player"], &pctx, w) && adv::item(&c["item"], &it, w) && stack(&c["item"], &st, w)
+        adv::conditions(&c["player"], &pctx, w) && stack(&c["item"], &st, w)
     });
 }
 
@@ -184,19 +193,21 @@ pub fn trigger_using_item(game: &mut Game<'_>, s: &ItemStack) {
         return;
     }
     let me = game.player_entity_for("minecraft:using_item");
-    let it = item_view(s);
     let st = s.clone();
     game.trigger("minecraft:using_item", move |c, w| {
         let pctx = adv::Entities { this: Some(&me), origin: me.position, tool: None, block_pos: None };
-        adv::conditions(&c["player"], &pctx, w) && adv::item(&c["item"], &it, w) && stack(&c["item"], &st, w)
+        adv::conditions(&c["player"], &pctx, w) && stack(&c["item"], &st, w)
     });
 }
 
 /// `trigger_item_entity` (`player_interacted_with_entity` and the like).
 pub fn trigger_item_entity(game: &mut Game<'_>, name: &str, s: &ItemStack, target: &EntityView) {
     let me = game.player_entity_for(name);
-    let it = item_view(s);
-    game.trigger(name, |c, w| adv::item_entity(c, &me, target, &it, w) && stack(&c["item"], s, w));
+    game.trigger(name, |c, w| {
+        let pctx = adv::Entities { this: Some(&me), origin: me.position, tool: None, block_pos: None };
+        let ectx = adv::Entities { this: Some(target), ..pctx };
+        adv::conditions(&c["player"], &pctx, w) && adv::conditions(&c["entity"], &ectx, w) && stack(&c["item"], s, w)
+    });
 }
 
 /// Before the criteria of `inventory_changed` are tested: drops the candidates the full predicates refuse.
@@ -308,12 +319,12 @@ fn item(v: &Value, it: &ItemView, comps: &Comps, w: &dyn World) -> bool {
         return false;
     }
     if let Some(o) = v["components"].as_object()
-        && !o.iter().all(|(k, want)| exact(&norm(k), want, it, &comps))
+        && !o.iter().all(|(k, want)| exact(&norm(k), want, it, comps, w))
     {
         return false;
     }
     if let Some(o) = v["predicates"].as_object()
-        && !o.iter().all(|(k, p)| partial(&norm(k), p, it, &comps, w))
+        && !o.iter().all(|(k, p)| partial(&norm(k), p, it, comps, w))
     {
         return false;
     }
@@ -321,7 +332,7 @@ fn item(v: &Value, it: &ItemView, comps: &Comps, w: &dyn World) -> bool {
 }
 
 /// `DataComponentExactPredicate.test`: `Objects.equals(expected, stack.get(type))` for each listed component.
-fn exact(key: &str, want: &Value, it: &ItemView, c: &Comps) -> bool {
+fn exact(key: &str, want: &Value, it: &ItemView, c: &Comps, w: &dyn World) -> bool {
     let have = c.get(key);
     match key {
         // As the original checked it.
@@ -396,11 +407,8 @@ fn exact(key: &str, want: &Value, it: &ItemView, c: &Comps) -> bool {
             let s = |k: &str| field(&h, k).and_then(string).map(|s| norm(&s));
             want["material"].as_str().map(norm) == s("material") && want["pattern"].as_str().map(norm) == s("pattern")
         }),
-        // Accepted unchecked, as the original did (vanilla's own advancements use them on icons and the raid
-        // captain's banner).
-        "minecraft:banner_patterns" | "minecraft:item_name" | "minecraft:rarity" | "minecraft:tooltip_display"
-        | "minecraft:pot_decorations" => true,
-        _ => false,
+        // The rest as the game compares them (`advancements::item`): both sides through its component codec.
+        _ => adv::item(&serde_json::json!({ "components": { key: want } }), it, w),
     }
 }
 
@@ -584,17 +592,20 @@ fn template_view(t: &Tag) -> Option<(ItemView, Comps)> {
     let count = field(t, "count").and_then(int).unwrap_or(1).max(0) as u32;
     let comps = field(t, "components");
     let get = |k: &str| comps.and_then(|c| c.get(k));
+    let enchants = |k: &str| get(k).map(levels).unwrap_or_default().into_iter().map(|(k, l)| (k, l as u32)).collect();
     let view = ItemView {
         id: norm(&id),
         count,
         damage: get("minecraft:damage").and_then(int).unwrap_or(0).max(0) as u32,
-        enchantments: get("minecraft:enchantments").map(levels).unwrap_or_default().into_iter().map(|(k, l)| (k, l as u32)).collect(),
+        enchantments: enchants("minecraft:enchantments"),
+        stored_enchantments: enchants("minecraft:stored_enchantments"),
         potion: get("minecraft:potion_contents").and_then(|p| match p {
             Tag::String(s) => Some(s.to_string_lossy()),
             _ => field(p, "potion").and_then(string),
         }),
         custom_name: get("minecraft:custom_name").is_some(),
         custom_data: None,
+        components: comps.cloned(),
     };
     let patch = match comps {
         Some(Tag::Compound(c)) => c.clone(),

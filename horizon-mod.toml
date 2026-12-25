@@ -1,6 +1,6 @@
 id = "hplaques"
 name = "Horizon Plaques"
-version = "0.4.1"
+version = "0.4.2"
 description = "Advancement plaques for Horizon: task, goal and challenge toasts shown as plaques, and advancement conditions BACAP needs."
 authors = ["degepie"]
 api = "0.2"
@@ -8,8 +8,8 @@ side = "client"
 capabilities = ["registries"]
 
 [native]
-game = "26.3"
-horizon = "c666da0ce8ba97d5542e9d321d40f9df10455e29"
+game = "26.4.1"
+horizon = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 # Every frame, before the vanilla toast queue hands out slots: take the advancement toasts that become plaques,
@@ -32,15 +32,14 @@ name = "plaques"
 source = "src/modules/plaques.rs"
 
 # Item predicates over the whole stack (`item_ctx`): the game's `advancements::item` treats the partial predicates it
-# doesn't know (potion, trim, bundle and container contents, fireworks…) as met, and fails an exact component the
-# stack has from its item's defaults only.
+# doesn't know (potion, trim, bundle and container contents, fireworks…) as met.
 [[native.module]]
 id = "item-ctx"
 file = "crates/horizon-client/src/game/interface/advancements/mod.rs"
 name = "item_ctx"
 source = "src/modules/item_ctx.rs"
 
-# The triggers that test items run item_ctx's copies of their c666da0 bodies: inventory_changed drops the
+# The triggers that test items run item_ctx's copies of their 0342a42 bodies: inventory_changed drops the
 # candidate criteria whose items or the player's equipment fail the full predicate (the candidate list is an
 # immutable local and its site can't take a BEFORE_CALL, so the body is replaced); the others test the
 # full predicate in place of the game's.

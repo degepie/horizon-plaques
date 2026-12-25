@@ -1,7 +1,6 @@
 // `ItemPredicate` over the whole stack. The game's `advancements::item` checks id, count, damage, enchantments,
 // stored enchantments and custom data (a JSON 1 as an int, where vanilla reads a byte); it treats the other partial predicates (a potion, a trim, bundle or container
-// contents, fireworks) as met, so such criteria were granted for any stack, and it compares exact components with the
-// stack's patch alone, so one the item has by default (the plain goat horn's instrument) never matches.
+// contents, fireworks) as met, so such criteria were granted for any stack.
 // `advancements::item` lives in horizon-client-lib, which a mod can't patch; so the triggers that test items use the
 // full predicate here instead: `inventory_changed`, `consume_item`, `using_item` and `player_interacted_with_entity`.
 use super::*;
@@ -9,19 +8,23 @@ use horizon_core::nbt::{Compound, JavaString, Tag};
 use std::collections::BTreeMap;
 use adv::{World, id_matches, potions, range_i};
 
+/// Every item's default components (`ItemData::component_defaults`).
+type Defaults = Arc<std::collections::HashMap<String, Compound>>;
+
 /// The data components of a stack: its patch over the item's defaults.
 pub struct Comps {
     id: String,
     patch: Compound,
+    defaults: Defaults,
 }
 
 impl Comps {
-    fn of(s: &ItemStack) -> Comps {
+    fn of(s: &ItemStack, defaults: &Defaults) -> Comps {
         let patch = match horizon_items::item_data::components_tag(s.damage, s.data()) {
             Some(Tag::Compound(c)) => c,
             _ => Compound::new(),
         };
-        Comps { id: s.item.to_string(), patch }
+        Comps { id: s.item.to_string(), patch, defaults: defaults.clone() }
     }
 
     /// `DataComponentGetter.get`: the patch's value, else the item's default (none for a removed one).
@@ -32,19 +35,24 @@ impl Comps {
         if self.patch.contains_key(&JavaString::from(format!("!{key}").as_str())) {
             return None;
         }
-        default_component(&self.id, key)
+        self.defaults.get(&self.id)?.get(&JavaString::from(key)).cloned()
     }
 }
 
 /// The full `ItemPredicate` for a stack.
-pub fn stack(v: &Value, s: &ItemStack, w: &dyn World) -> bool {
-    item(v, &item_view(s), &Comps::of(s), w)
+fn stack(v: &Value, s: &ItemStack, defaults: &Defaults, w: &dyn World) -> bool {
+    item(v, &item_view(s, defaults), &Comps::of(s, defaults), w)
 }
 
-/// Whether every predicate of `items` is met by some stack (`InventoryChangeTrigger.TriggerInstance.matches`:
-/// each stack removes the predicates it meets).
-fn items_held(items: &Value, stacks: &[(ItemView, Comps)], w: &dyn World) -> bool {
-    items.as_array().is_none_or(|list| list.iter().all(|p| stacks.iter().any(|(v, c)| item(p, v, c, w))))
+/// `InventoryChangeTrigger.TriggerInstance.matches`: one predicate is tested on the stack of a changed slot, several
+/// on the whole inventory, each met by some stack.
+fn items_held(items: &Value, stacks: &[(usize, ItemView, Comps)], changed: &[usize], w: &dyn World) -> bool {
+    items.as_array().is_none_or(|list| {
+        let changed_only = list.len() == 1;
+        list.iter().all(|p| {
+            stacks.iter().any(|(slot, v, c)| (!changed_only || changed.contains(slot)) && item(p, v, c, w))
+        })
+    })
 }
 
 /// The item predicates on the player's equipment in a criterion's `player` (an entity predicate, or the
@@ -85,53 +93,100 @@ fn equipment_wanted<'a>(player: &'a Value, out: &mut Vec<(&'a str, &'a Value)>) 
     }
 }
 
-// The triggers that test items, as at c666da0 (`game/interface/advancements/mod.rs`), with the full predicate.
+// The triggers that test items, as at 0342a42 (`game/interface/advancements/mod.rs`), with the full predicate.
 // Each replaces its function from a cancelling HEAD; reread them when the pinned build moves.
 
 /// `check_inventory_trigger`, with `narrow_inventory` before the criteria are tested.
 pub fn check_inventory(game: &mut Game<'_>) {
     use std::hash::{Hash, Hasher};
-    let mut h = horizon_core::fast_hash::FxHasher::default();
     let memo = &mut game.adv.component_hashes;
-    for (i, s) in game.inventory.iter().chain(game.armor.iter()).chain(std::iter::once(&game.offhand)).enumerate() {
-        // A change of any component counts (vanilla's `InventoryChangeTrigger` fires on every slot change); an
-        // allocation already hashed for this slot costs a pointer comparison (`component_hashes`).
-        s.as_ref()
-            .map(|s| {
-                let components = s.extra.as_ref().map(|data| {
-                    const WAYS: usize = 4;
-                    if memo.len() < (i + 1) * WAYS {
-                        memo.resize_with((i + 1) * WAYS, Default::default);
-                    }
-                    let ways = &mut memo[i * WAYS..(i + 1) * WAYS];
-                    let at = ways
-                        .iter()
-                        .position(|(seen, _)| std::ptr::eq(seen.as_ptr(), Arc::as_ptr(data)))
-                        .unwrap_or_else(|| {
-                            let mut c = horizon_core::fast_hash::FxHasher::default();
-                            data.hash(&mut c);
-                            ways[WAYS - 1] = (Arc::downgrade(data), c.finish());
-                            WAYS - 1
-                        });
-                    ways[..=at].rotate_right(1);
-                    ways[0].1
-                });
-                (&s.item, s.count, s.damage, components)
-            })
-            .hash(&mut h);
+    let first = game.adv.last_inventory.is_none();
+    let menu = match game.lan_acting {
+        Some(conn) => game
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guest(conn)?.menu.as_ref())
+            .map(|menu| InventoryMenu::Guest(menu.window)),
+        None => game.container.map(InventoryMenu::Host),
+    };
+    let seen = game.adv.last_inventory.get_or_insert_default();
+    // `ServerPlayer.initMenu`: a new menu's `lastSlots` are empty, so each
+    // stack in the main inventory and hotbar is new to it.
+    let opened = menu.is_some() && seen.menu != menu;
+    seen.menu = menu;
+    let last = &mut seen.slots;
+    // The slots `triggerSlotListeners` calls `slotChanged` for.
+    let mut changed: Vec<usize> = Vec::new();
+    let mut heard = first;
+    for (i, s) in game
+        .inventory
+        .iter()
+        .chain(game.armor.iter())
+        .chain(std::iter::once(&game.offhand))
+        .enumerate()
+    {
+        // `AbstractContainerMenu.triggerSlotListeners` fires when a slot no
+        // longer `ItemStack.matches` what it last saw: the item, the count or
+        // any component (the damage, a name, enchantments...). Components are
+        // hashed only when their allocation is new to `component_hashes`:
+        // unchanged ones cost a pointer comparison, not a walk through a
+        // shulker box's contents, every tick.
+        let key = s.as_ref().map_or(0, |s| {
+            let components = s.extra.as_ref().map(|data| {
+                const WAYS: usize = 4;
+                if memo.len() < (i + 1) * WAYS {
+                    memo.resize_with((i + 1) * WAYS, Default::default);
+                }
+                let ways = &mut memo[i * WAYS..(i + 1) * WAYS];
+                let at = ways
+                    .iter()
+                    .position(|(seen, _)| std::ptr::eq(seen.as_ptr(), Arc::as_ptr(data)))
+                    .unwrap_or_else(|| {
+                        let mut c = horizon_core::fast_hash::FxHasher::default();
+                        data.hash(&mut c);
+                        ways[WAYS - 1] = (Arc::downgrade(data), c.finish());
+                        WAYS - 1
+                    });
+                ways[..=at].rotate_right(1);
+                ways[0].1
+            });
+            let mut h = horizon_core::fast_hash::FxHasher::default();
+            (&s.item, s.count, s.damage, components).hash(&mut h);
+            h.finish().max(1)
+        });
+        if last.len() <= i {
+            last.push(0);
+        }
+        let differs = last[i] != key;
+        last[i] = key;
+        heard |= differs;
+        let slot_changed = if i < game.inventory.len() {
+            if opened { key != 0 } else { differs }
+        } else if seen.menu.is_none() {
+            let previous = &mut seen.equipment[i - game.inventory.len()];
+            std::mem::replace(previous, key) != key
+        } else {
+            false
+        };
+        if slot_changed {
+            changed.push(i);
+        }
     }
-    let key = h.finish();
-    if game.adv.last_inventory == Some(key) {
-        return;
-    }
-    game.adv.last_inventory = Some(key);
-    if game.remote.is_none()
+    // Native mods hear the change before any criterion is looked at, so
+    // they do with no `inventory_changed` advancement in the tree too
+    // (`native_player_inventory_changed`, API 579).
+    if heard
+        && game.remote.is_none()
         && !game.no_player_here()
         && mod_api::__private::listened(mod_api::HookId::PlayerInventoryChanged)
     {
         let stacks = inventory_slots(&game.inventory, &game.armor, &game.offhand);
         let player = game.native_acting_id();
         game.native_player_inventory_changed(player, &stacks);
+    }
+    // `ServerPlayer.containerListener` triggers for a changed slot only.
+    if changed.is_empty() {
+        return;
     }
     let all: Vec<&Option<ItemStack>> =
         game.inventory.iter().chain(game.armor.iter()).chain(std::iter::once(&game.offhand)).collect();
@@ -150,7 +205,7 @@ pub fn check_inventory(game: &mut Game<'_>) {
     let tree = game.adv.tree.clone();
     let index = game.inventory_index();
     let mut list = index.candidates(held.iter().map(|s| s.as_str()));
-    narrow_inventory(game, &tree, &mut list);
+    narrow_inventory(game, &tree, &changed, &mut list);
     if list.is_empty() {
         return;
     }
@@ -181,9 +236,10 @@ pub fn check_inventory(game: &mut Game<'_>) {
 pub fn trigger_item(game: &mut Game<'_>, name: &str, s: &ItemStack) {
     let me = game.player_entity_for(name);
     let st = s.clone();
+    let defaults = game.items().component_defaults.clone();
     game.trigger(name, move |c, w| {
         let pctx = adv::Entities { this: Some(&me), origin: me.position, tool: None, block_pos: None };
-        adv::conditions(&c["player"], &pctx, w) && stack(&c["item"], &st, w)
+        adv::conditions(&c["player"], &pctx, w) && stack(&c["item"], &st, &defaults, w)
     });
 }
 
@@ -194,34 +250,38 @@ pub fn trigger_using_item(game: &mut Game<'_>, s: &ItemStack) {
     }
     let me = game.player_entity_for("minecraft:using_item");
     let st = s.clone();
+    let defaults = game.items().component_defaults.clone();
     game.trigger("minecraft:using_item", move |c, w| {
         let pctx = adv::Entities { this: Some(&me), origin: me.position, tool: None, block_pos: None };
-        adv::conditions(&c["player"], &pctx, w) && stack(&c["item"], &st, w)
+        adv::conditions(&c["player"], &pctx, w) && stack(&c["item"], &st, &defaults, w)
     });
 }
 
 /// `trigger_item_entity` (`player_interacted_with_entity` and the like).
 pub fn trigger_item_entity(game: &mut Game<'_>, name: &str, s: &ItemStack, target: &EntityView) {
     let me = game.player_entity_for(name);
+    let defaults = game.items().component_defaults.clone();
     game.trigger(name, |c, w| {
         let pctx = adv::Entities { this: Some(&me), origin: me.position, tool: None, block_pos: None };
         let ectx = adv::Entities { this: Some(target), ..pctx };
-        adv::conditions(&c["player"], &pctx, w) && adv::conditions(&c["entity"], &ectx, w) && stack(&c["item"], s, w)
+        adv::conditions(&c["player"], &pctx, w) && adv::conditions(&c["entity"], &ectx, w) && stack(&c["item"], s, &defaults, w)
     });
 }
 
 /// Before the criteria of `inventory_changed` are tested: drops the candidates the full predicates refuse.
-fn narrow_inventory(game: &Game<'_>, tree: &Tree, list: &mut Vec<(usize, usize)>) {
+fn narrow_inventory(game: &Game<'_>, tree: &Tree, changed: &[usize], list: &mut Vec<(usize, usize)>) {
     if list.is_empty() {
         return;
     }
-    let held: Vec<(ItemView, Comps)> = game
+    let defaults = &game.items().component_defaults;
+    let held: Vec<(usize, ItemView, Comps)> = game
         .inventory
         .iter()
         .chain(game.armor.iter())
         .chain(std::iter::once(&game.offhand))
-        .flatten()
-        .map(|s| (item_view(s), Comps::of(s)))
+        .enumerate()
+        .filter_map(|(slot, s)| Some((slot, s.as_ref()?)))
+        .map(|(slot, s)| (slot, item_view(s, defaults), Comps::of(s, defaults)))
         .collect();
     // EntityView.equipment's order: mainhand, offhand, head, chest, legs, feet.
     let slot = |name: &str| -> Option<&ItemStack> {
@@ -239,51 +299,17 @@ fn narrow_inventory(game: &Game<'_>, tree: &Tree, list: &mut Vec<(usize, usize)>
     list.retain(|&(a, k)| {
         let Some(c) = tree.list.get(a).and_then(|a| a.criteria.get(k)) else { return true };
         let c = &c.conditions;
-        if !items_held(&c["items"], &held, &w) {
+        if !items_held(&c["items"], &held, changed, &w) {
             return false;
         }
         let mut eq = Vec::new();
         equipment_wanted(&c["player"], &mut eq);
         eq.iter().all(|(name, p)| match slot(name) {
-            Some(s) => stack(p, s, &w),
+            Some(s) => stack(p, s, defaults, &w),
             // An empty slot: the game's own test decides.
             None => true,
         })
     });
-}
-
-/// Item ids whose prototype has an empty `minecraft:container` (the game's item component report).
-const CONTAINERS: [&str; 45] = [
-    "acacia_shelf", "bamboo_shelf", "barrel", "birch_shelf", "black_shulker_box", "blast_furnace", "blue_shulker_box",
-    "brewing_stand", "brown_shulker_box", "campfire", "cherry_shelf", "chest", "chiseled_bookshelf", "crafter",
-    "crimson_shelf", "cyan_shulker_box", "dark_oak_shelf", "decorated_pot", "dispenser", "dropper", "furnace",
-    "gray_shulker_box", "green_shulker_box", "hopper", "jungle_shelf", "light_blue_shulker_box",
-    "light_gray_shulker_box", "lime_shulker_box", "magenta_shulker_box", "mangrove_shelf", "oak_shelf",
-    "orange_shulker_box", "pale_oak_shelf", "pink_shulker_box", "poplar_shelf", "purple_shulker_box",
-    "red_shulker_box", "shulker_box", "smoker", "soul_campfire", "spruce_shelf", "trapped_chest", "warped_shelf",
-    "white_shulker_box", "yellow_shulker_box",
-];
-
-/// The prototype components the checks below read (26.3's item component report, `items.json`): every item
-/// has empty `enchantments`; the book empty `stored_enchantments`, bundles empty `bundle_contents`, the rocket
-/// `fireworks` of flight 1, containers an empty `container`, potions and tipped arrows empty
-/// `potion_contents`, the stew empty `suspicious_stew_effects`, the goat horn the Ponder `instrument`.
-fn default_component(id: &str, key: &str) -> Option<Tag> {
-    let name = id.strip_prefix("minecraft:")?;
-    let empty = || Some(Tag::Compound(Compound::new()));
-    match key {
-        "minecraft:enchantments" => empty(),
-        "minecraft:stored_enchantments" if name == "enchanted_book" => empty(),
-        "minecraft:bundle_contents" if name == "bundle" || name.ends_with("_bundle") => Some(Tag::List(Vec::new())),
-        "minecraft:fireworks" if name == "firework_rocket" => Some(Tag::compound([("flight_duration", Tag::Byte(1))])),
-        "minecraft:container" if CONTAINERS.contains(&name) => Some(Tag::List(Vec::new())),
-        "minecraft:potion_contents" if ["potion", "splash_potion", "lingering_potion", "tipped_arrow"].contains(&name) => {
-            empty()
-        }
-        "minecraft:suspicious_stew_effects" if name == "suspicious_stew" => Some(Tag::List(Vec::new())),
-        "minecraft:instrument" if name == "goat_horn" => Some(Tag::String("minecraft:ponder_goat_horn".into())),
-        _ => None,
-    }
 }
 
 fn norm(id: &str) -> String {
@@ -517,13 +543,13 @@ fn partial(key: &str, p: &Value, it: &ItemView, c: &Comps, w: &dyn World) -> boo
         // `BundlePredicate.matches`: `items` over the bundle's stacks.
         "minecraft:bundle_contents" => c.get(key).is_some_and(|t| {
             let Tag::List(list) = t else { return false };
-            let views: Vec<(ItemView, Comps)> = list.iter().filter_map(template_view).collect();
+            let views: Vec<(ItemView, Comps)> = list.iter().filter_map(|e| template_view(e, &c.defaults)).collect();
             p["items"].is_null() || collection(&p["items"], views.len(), &|q, i| item(q, &views[i].0, &views[i].1, w))
         }),
         // `ContainerPredicate.matches`: `items` over `nonEmptyItems`.
         "minecraft:container" => c.get(key).is_some_and(|t| {
             let Tag::List(list) = t else { return false };
-            let views: Vec<(ItemView, Comps)> = list.iter().filter_map(|e| field(e, "item")).filter_map(template_view).collect();
+            let views: Vec<(ItemView, Comps)> = list.iter().filter_map(|e| field(e, "item")).filter_map(|e| template_view(e, &c.defaults)).collect();
             p["items"].is_null() || collection(&p["items"], views.len(), &|q, i| item(q, &views[i].0, &views[i].1, w))
         }),
         // `FireworksPredicate.matches`: `explosions` (a `CollectionPredicate` of `FireworkPredicate`) and
@@ -584,7 +610,7 @@ fn collection(p: &Value, n: usize, test: &dyn Fn(&Value, usize) -> bool) -> bool
 
 /// A stack template (`{id, count, components}`) as a view, for the predicates on what a bundle or container
 /// holds.
-fn template_view(t: &Tag) -> Option<(ItemView, Comps)> {
+fn template_view(t: &Tag, defaults: &Defaults) -> Option<(ItemView, Comps)> {
     let id = match t {
         Tag::String(s) => s.to_string_lossy(),
         _ => field(t, "id").and_then(string)?,
@@ -606,13 +632,14 @@ fn template_view(t: &Tag) -> Option<(ItemView, Comps)> {
         custom_name: get("minecraft:custom_name").is_some(),
         custom_data: None,
         components: comps.cloned(),
+        prototype: defaults.get(&norm(&id)).map(|c| Tag::Compound(c.clone())),
     };
     let patch = match comps {
         Some(Tag::Compound(c)) => c.clone(),
         _ => Compound::new(),
     };
     let id = view.id.clone();
-    Some((view, Comps { id, patch }))
+    Some((view, Comps { id, patch, defaults: defaults.clone() }))
 }
 
 /// JSON as `NbtPredicate.CODEC` (`TagParser.LENIENT_CODEC`: an SNBT string, else `CompoundTag.CODEC`, i.e.

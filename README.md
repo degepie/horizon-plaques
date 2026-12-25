@@ -28,14 +28,14 @@ kind with its own sound. Recipe and other toasts stay as they are.
 granted too easily) or as never met (so they can't be granted). The mod checks them:
 
 - Item predicates on a potion, an armor trim, bundle and container contents, fireworks and `custom_data`
-  (with its number types), and components an item has by default (a plain goat horn's instrument), for
+  (with its number types), for
   `inventory_changed`, `consume_item`, `using_item`, `player_interacted_with_entity` and the player's equipment.
 - A ridden minecart as the player's `vehicle`.
 - Loot table tags (`"loot_tables": "#namespace:tag"`) from the world's data packs.
 - The `player` condition of `placed_block` and `item_used_on_block`.
 
 Horizon now checks by itself what earlier versions of the mod added: stored enchantments, custom names, dyes,
-the player's `movement` and a parrot's `variant`.
+components an item has by default, the player's `movement` and a parrot's `variant`.
 
 With BlazeandCave's Advancements Pack this repairs advancements that are granted for the wrong item, and the loot
 and minecart-spear advancements that couldn't be granted.
@@ -43,8 +43,8 @@ and minecart-spear advancements that couldn't be granted.
 ## Compatibility
 
 Native mods change Horizon's own code, so a build of this mod works only with the exact Horizon build it pins
-(`[native] horizon` in `horizon-mod.toml`). Version 0.4.1 is made for the Nightly of 20 December 2026
-(`c666da0`). Minecraft 26.3, client side.
+(`[native] horizon` in `horizon-mod.toml`). Version 0.4.2 is made for the Nightly of 25 December 2026
+(`0342a42`). Minecraft 26.4.1, client side.
 
 The badges above come from [a check](.github/workflows/compat.yml) that runs on every push and once a day. It builds
 the mod the way the launcher does for a player (its mixins applied to Horizon's code, the mod compiled against the
@@ -85,11 +85,11 @@ instance: a world without it has only Minecraft's own advancements.
    horizon-launcher mods install bacap-language-pack --everything
    ```
 
-   `--everything` is needed because its newest version is made for Minecraft 26.2; it works with 26.3. If it is
+   `--everything` is needed because its newest version is made for Minecraft 26.2; it works with 26.4.1. If it is
    off, turn it on in Options → Resource Packs.
 4. Open the world: the game turns the data pack on as it loads.
 
-BACAP 1.21.1 is made for Minecraft 26.3. A couple of dozen of its advancements still rely on things Horizon
+BACAP 1.21.1 is made for Minecraft 26.3 and loads in 26.4.1. A couple of dozen of its advancements still rely on things Horizon
 doesn't run yet, so they can't be granted. BACAP isn't part of this repository: it comes from its authors, on
 their terms.
 
